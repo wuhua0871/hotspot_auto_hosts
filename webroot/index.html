@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Hotspot Auto Hosts</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1>Hotspot Auto Hosts</h1>
+        <span class="version-pill">v2.0.0</span>
+      </div>
+      <div class="inline-actions">
+        <button id="btnLang" class="icon-btn lang-btn" title="Switch Language">EN</button>
+        <button id="btnRefreshAll" class="icon-btn" title="Refresh" aria-label="Refresh">↻</button>
+      </div>
+    </header>
+
+    <div id="envBanner" class="banner banner-warn hidden" data-i18n="envBanner">
+      未检测到 KsuWebUI / KernelSU Root 接口，请在 KsuWebUI 或 KernelSU WebUI 中打开本页面。
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="overview" data-i18n="tabOverview">概览与规则</button>
+      <button class="tab" data-tab="devices" data-i18n="tabDevices">发现设备</button>
+      <button class="tab" data-tab="settings" data-i18n="tabSettings">设置与日志</button>
+    </nav>
+
+    <!-- Tab 1: Overview & Rules -->
+    <main id="tab-overview" class="tab-panel active">
+      <section class="card">
+        <div class="card-head">
+          <h2 data-i18n="statusTitle">运行状态</h2>
+          <span id="statusBadge" class="badge badge-muted">...</span>
+        </div>
+        <div class="meta-grid">
+          <div class="meta-item">
+            <span class="meta-label" data-i18n="metaMode">Hosts 模式</span>
+            <span id="metaHostsMode" class="meta-value">-</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label" data-i18n="metaCount">已写入记录</span>
+            <span id="metaManagedCount" class="meta-value">0</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label" data-i18n="metaIface">接口保护</span>
+            <span id="metaHotspotOnly" class="meta-value">-</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label" data-i18n="metaPid">服务 PID</span>
+            <span id="metaPid" class="meta-value">-</span>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="btnSyncNow" class="btn btn-primary" data-i18n="btnSync">立即扫描</button>
+          <button id="btnRestart" class="btn btn-secondary" data-i18n="btnRestart">重启服务</button>
+          <button id="btnCleanHosts" class="btn btn-danger-outline" data-i18n="btnClean">清理记录</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 data-i18n="activeTitle">当前生效的 Hosts 映射</h2>
+          <span class="hint">/etc/hosts</span>
+        </div>
+        <div id="managedList" class="list-stack">
+          <div class="empty-tip">-</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 data-i18n="rulesTitle">设备映射规则</h2>
+          <button id="btnAddRule" class="btn btn-sm btn-primary" data-i18n="btnAddRule">+ 新增规则</button>
+        </div>
+        <div id="rulesList" class="list-stack">
+          <div class="empty-tip">-</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Tab 2: Discovered Devices -->
+    <main id="tab-devices" class="tab-panel">
+      <section class="card">
+        <div class="card-head">
+          <h2 data-i18n="devicesTitle">局域网 / 热点在线设备</h2>
+          <button id="btnReloadDevices" class="btn btn-sm btn-secondary" data-i18n="btnRescan">重新扫描</button>
+        </div>
+        <p class="desc-text" data-i18n="devicesDesc">
+          展示系统邻居表（ip -4 neigh）中发现的设备。点击「一键导入为规则」即可绑定其 MAC 地址，避免公共 Wi-Fi 误判。
+        </p>
+        <div id="neighborsList" class="list-stack">
+          <div class="empty-tip">-</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Tab 3: Settings & Logs -->
+    <main id="tab-settings" class="tab-panel">
+      <section class="card">
+        <div class="card-head">
+          <h2 data-i18n="settingsTitle">全局设置</h2>
+        </div>
+
+        <label class="switch-row">
+          <div class="switch-info">
+            <div class="switch-title" data-i18n="setEnabledTitle">启用自动监听服务</div>
+            <div class="switch-desc" data-i18n="setEnabledDesc">关闭后暂停自动写入，无需卸载模块</div>
+          </div>
+          <input type="checkbox" id="setEnabled" class="switch-input" />
+        </label>
+
+        <label class="switch-row">
+          <div class="switch-info">
+            <div class="switch-title" data-i18n="setHotspotTitle">仅匹配热点 / 共享接口（推荐）</div>
+            <div class="switch-desc" data-i18n="setHotspotDesc">防止连接外部 Wi-Fi 时因相同 IP 尾号误改解析</div>
+          </div>
+          <input type="checkbox" id="setHotspotOnly" class="switch-input" />
+        </label>
+
+        <label class="switch-row">
+          <div class="switch-info">
+            <div class="switch-title" data-i18n="setReachableTitle">实时监听仅接受活跃设备</div>
+            <div class="switch-desc" data-i18n="setReachableDesc">忽略老化 STALE 事件，防止切子网后回滚为旧 IP</div>
+          </div>
+          <input type="checkbox" id="setReachableLive" class="switch-input" />
+        </label>
+
+        <div class="field-group">
+          <label for="setIfaceAllow" data-i18n="setAllowLabel">额外放行接口白名单（选填，逗号分隔）</label>
+          <input type="text" id="setIfaceAllow" data-i18n-placeholder="setAllowPh" placeholder="例如：wlan0, eth0" />
+        </div>
+
+        <div class="field-group">
+          <label for="setPollInterval" data-i18n="setPollLabel">降级轮询间隔（秒，5~300）</label>
+          <input type="number" id="setPollInterval" min="5" max="300" value="15" />
+          <span class="field-tip" data-i18n="setPollTip">仅在精简 ROM 不支持 ip monitor 时启用，正常事件驱动几乎零耗电</span>
+        </div>
+
+        <div class="btn-row">
+          <button id="btnSaveSettings" class="btn btn-primary btn-full" data-i18n="btnSaveSettings">保存设置并重载服务</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 data-i18n="logsTitle">运行日志</h2>
+          <div class="inline-actions">
+            <button id="btnReloadLogs" class="btn btn-sm btn-secondary" data-i18n="btnRefresh">刷新</button>
+            <button id="btnClearLogs" class="btn btn-sm btn-danger-outline" data-i18n="btnClearLogs">清空</button>
+          </div>
+        </div>
+        <pre id="logsBox" class="log-box">-</pre>
+      </section>
+
+      <section class="card card-subtle">
+        <h2 data-i18n="safetyTitle">零残留与安全说明</h2>
+        <ul class="info-list">
+          <li data-i18n="safety1">所有配置、日志与私有 hosts 副本均保存在模块自身目录内，不改动系统分区与系统设置。</li>
+          <li data-i18n="safety2">复用 Magisk Systemless Hosts / bindhosts 时，每条记录带专属标记，卸载模块时由 uninstall.sh 自动精准清除，不破坏 AdAway 等原有 hosts。</li>
+          <li data-i18n="safety3">卸载模块并重启手机后即可完全还原，无任何残留。</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+
+  <!-- Add / Edit Rule Modal -->
+  <div id="ruleModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle">Rule</h3>
+        <button id="btnCloseModal" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+      <form id="ruleForm" class="modal-body">
+        <input type="hidden" id="ruleOldHost" value="" />
+
+        <div class="field-group">
+          <label for="ruleHost" data-i18n="formHostLabel">自定义域名（Hostname）*</label>
+          <input type="text" id="ruleHost" data-i18n-placeholder="formHostPh" placeholder="例如：mypc" required />
+          <span class="field-tip" data-i18n="formHostTip">在文件管理器 SMB / SSH / WebDAV 地址中填写此主机名</span>
+        </div>
+
+        <div class="field-group">
+          <label for="ruleSuffix" data-i18n="formSuffixLabel">IP 尾号（选填，0~255）</label>
+          <input type="text" id="ruleSuffix" data-i18n-placeholder="formSuffixPh" placeholder="例如：.201（留空则不限尾号）" />
+        </div>
+
+        <div class="field-group">
+          <label for="ruleMac" data-i18n="formMacLabel">设备 MAC 地址（选填，强烈推荐）</label>
+          <input type="text" id="ruleMac" placeholder="aa:bb:cc:dd:ee:ff" />
+          <span class="field-tip" data-i18n="formMacTip">IP 尾号与 MAC 至少填一项；绑定 MAC 后不怕 IP 变动或局域网冲突</span>
+        </div>
+
+        <div class="field-group">
+          <label for="ruleNote" data-i18n="formNoteLabel">备注（选填）</label>
+          <input type="text" id="ruleNote" maxlength="48" data-i18n-placeholder="formNotePh" placeholder="例如：Laptop / NAS" />
+        </div>
+
+        <label class="switch-row compact">
+          <span class="switch-title" data-i18n="formEnabledLabel">启用此规则</span>
+          <input type="checkbox" id="ruleEnabled" class="switch-input" checked />
+        </label>
+
+        <div id="modalError" class="form-error hidden"></div>
+
+        <div class="btn-row">
+          <button type="button" id="btnCancelModal" class="btn btn-secondary" data-i18n="btnCancel">取消</button>
+          <button type="submit" class="btn btn-primary" data-i18n="btnSaveRule">保存并立即同步</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- In-page Confirm Modal -->
+  <div id="confirmModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="confirmBackdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="confirmTitle">Confirm</h3>
+      </div>
+      <p id="confirmMessage" class="desc-text" style="font-size:13.5px; color:var(--text); margin-bottom:16px;"></p>
+      <div class="btn-row">
+        <button type="button" id="btnConfirmCancel" class="btn btn-secondary" data-i18n="btnCancel">取消</button>
+        <button type="button" id="btnConfirmOk" class="btn btn-primary" data-i18n="btnConfirm">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
