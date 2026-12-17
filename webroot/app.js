@@ -40,7 +40,30 @@
       safetyTitle: "零残留与安全说明",
       safety1: "所有配置、日志与私有 hosts 副本均保存在模块自身目录内，不改动系统分区与系统设置。",
       safety2: "复用 Magisk Systemless Hosts / bindhosts 时，每条记录带专属标记，卸载模块时由 uninstall.sh 自动精准清除，不破坏 AdAway 等原有 hosts。",
-      safety3: "卸载模块并重启手机后即可完全还原，无任何残留。",
+      safety3: "卸载时清除本模块写入的所有 hosts 记录，重启后模块目录与挂载一并移除。",
+      formScopeLabel: "生效网络范围",
+      scopeInherit: "跟随全局设置",
+      scopeHotspot: "仅热点 / 共享接口",
+      scopeIface: "指定接口",
+      scopeAll: "全部接口",
+      formScopeIfacePh: "例如：wlan0（多个用逗号分隔）",
+      formScopeTip: "家里 Wi-Fi 下的 NAS 建议选「指定接口」并填 wlan0，同时绑定 MAC",
+      scopeWideWarn: "范围较宽且只按 IP 尾号匹配：其他网络中同尾号的设备也会被匹配，建议绑定 MAC",
+      errNoScopeIface: "请填写接口名（如 wlan0）",
+      scopeLabel: "范围",
+      stActive: "已生效",
+      stStale: "已暂停（网络已切换或不可达）",
+      stPending: "待写入",
+      stFiltered: (i) => `已发现，但 ${i} 不在本规则的网络范围内`,
+      stSeen: "已发现，等待设备活跃",
+      stWaiting: "等待设备出现",
+      stDisabled: "已停用",
+      lastSeen: "上次",
+      toastWriteFailed: "规则已保存，但写入 hosts 失败，请查看日志",
+      toastSavedFiltered: (h, i) => `${h} 已保存，但设备所在接口 ${i} 被范围过滤`,
+      toastSavedWaiting: (h) => `${h} 已保存，等待设备出现`,
+      toastSavedActive: (h, ip) => `${h} 已生效 → ${ip}`,
+      toastBusy: "后台正忙，请稍后重试",
       formHostLabel: "自定义域名（Hostname）*",
       formHostPh: "例如：mypc",
       formHostTip: "在文件管理器 SMB / SSH / WebDAV 地址中填写此主机名",
@@ -136,7 +159,30 @@
       safetyTitle: "Zero-Residue Guarantee",
       safety1: "All configs, logs, and isolated hosts live inside this module's directory; system partitions and Android settings are untouched.",
       safety2: "When reusing Magisk Systemless Hosts or bindhosts, entries are tagged and precisely stripped by uninstall.sh without touching AdAway rules.",
-      safety3: "Uninstall and reboot to restore your original system state with zero residue.",
+      safety3: "Uninstalling removes every hosts entry this module wrote; the module directory and its bind mount are gone after reboot.",
+      formScopeLabel: "Network Scope",
+      scopeInherit: "Follow global setting",
+      scopeHotspot: "Hotspot / tethering only",
+      scopeIface: "Specific interface(s)",
+      scopeAll: "All interfaces",
+      formScopeIfacePh: "e.g. wlan0 (comma-separated)",
+      formScopeTip: "For a NAS on your home Wi-Fi choose 'Specific interface' with wlan0 and bind its MAC",
+      scopeWideWarn: "Wide scope with suffix-only matching: devices with the same IP suffix on other networks will match too. Binding the MAC is recommended.",
+      errNoScopeIface: "Please enter an interface name (e.g. wlan0)",
+      scopeLabel: "Scope",
+      stActive: "Active",
+      stStale: "Suspended (network changed / unreachable)",
+      stPending: "Pending write",
+      stFiltered: (i) => `Seen, but ${i} is outside this rule's scope`,
+      stSeen: "Seen, waiting for activity",
+      stWaiting: "Waiting for device",
+      stDisabled: "Disabled",
+      lastSeen: "Last",
+      toastWriteFailed: "Rule saved, but writing hosts failed. See logs.",
+      toastSavedFiltered: (h, i) => `${h} saved, but interface ${i} is outside its scope`,
+      toastSavedWaiting: (h) => `${h} saved, waiting for the device`,
+      toastSavedActive: (h, ip) => `${h} is active → ${ip}`,
+      toastBusy: "Service busy, please retry",
       formHostLabel: "Hostname *",
       formHostPh: "e.g. mypc",
       formHostTip: "Use this hostname in your SMB / SSH / WebDAV client",
@@ -225,6 +271,57 @@
   let lastStatus = null;
   let lastManaged = [];
   let lastNeighbors = [];
+  let ruleStatus = {};
+
+  // ctl.sh replies: first line OK or ERR:<msg>, then optional KEY=VALUE lines
+  function parseCtlResult(res) {
+    const lines = String(res.stdout || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const first = lines[0] || "";
+    const out = { ok: res.errno === 0 && first === "OK", err: "", warn: "", status: null };
+    if (first.startsWith("ERR:")) out.err = first.slice(4);
+    for (const l of lines.slice(1)) {
+      if (l.startsWith("WARN=")) out.warn = l.slice(5);
+      if (l.startsWith("RULE_STATUS=")) out.status = l.slice(12).split("|");
+    }
+    if (!out.ok && !out.err) out.err = first || res.stderr || "Error";
+    if (/busy/i.test(out.err)) out.err = t("toastBusy");
+    return out;
+  }
+
+  function scopeText(scope) {
+    if (!scope || scope === "inherit") return t("scopeInherit");
+    if (scope === "hotspot") return t("scopeHotspot");
+    if (scope === "all") return t("scopeAll");
+    if (scope.startsWith("iface:")) return scope.slice(6);
+    return scope;
+  }
+
+  function statusBadge(st) {
+    const [, state, ip, iface, ts] = st || [];
+    switch (state) {
+      case "active":
+        return { cls: "badge-ok", text: `${t("stActive")} · ${ip}${iface ? " · " + iface : ""}` };
+      case "stale":
+        return { cls: "badge-warn", text: `${t("stStale")}${ts ? " · " + t("lastSeen") + " " + ts : ""}` };
+      case "filtered":
+        return { cls: "badge-danger", text: `${t("stFiltered", iface)} (${ip})` };
+      case "seen":
+        return { cls: "badge-primary", text: `${t("stSeen")} · ${ip}` };
+      case "disabled":
+        return { cls: "badge-muted", text: t("stDisabled") };
+      default:
+        return { cls: "badge-muted", text: t("stWaiting") };
+    }
+  }
+
+  function toastForSave(host, parsed) {
+    if (parsed.warn) return t("toastWriteFailed");
+    const st = parsed.status || [];
+    if (st[1] === "active") return t("toastSavedActive", host, st[2]);
+    if (st[1] === "filtered") return t("toastSavedFiltered", host, st[3]);
+    if (st[1] === "disabled") return t("toastDisabledRule", host);
+    return t("toastSavedWaiting", host);
+  }
 
   function getKsuBridge() {
     if (typeof window.ksu === "object" && typeof window.ksu.exec === "function") {
@@ -381,19 +478,28 @@
       return;
     }
     box.innerHTML = rows
-      .map(([host, ip, iface, mac, ts]) => `
-        <div class="item-card">
+      .map(([host, ip, iface, mac, ts, status]) => {
+        const st = status || "active";
+        const badge =
+          st === "active"
+            ? `<span class="badge badge-ok">${escHtml(t("activeTag"))}</span>`
+            : st === "pending"
+              ? `<span class="badge badge-warn">${escHtml(t("stPending"))}</span>`
+              : `<span class="badge badge-warn">${escHtml(t("stStale"))}</span>`;
+        return `
+        <div class="item-card${st === "stale" ? " is-stale" : ""}">
           <div class="item-top">
             <span class="item-title mono">${escHtml(host)} → ${escHtml(ip)}</span>
-            <span class="badge badge-ok">${escHtml(t("activeTag"))}</span>
+            ${badge}
           </div>
           <div class="item-sub">
             ${iface ? `<span>${escHtml(t("ifaceLabel"))}: <b class="mono">${escHtml(iface)}</b></span>` : ""}
             ${mac ? `<span>MAC: <b class="mono">${escHtml(mac)}</b></span>` : ""}
-            ${ts ? `<span>${escHtml(t("updatedLabel"))}: ${escHtml(ts)}</span>` : ""}
+            ${ts ? `<span>${escHtml(st === "stale" ? t("lastSeen") : t("updatedLabel"))}: ${escHtml(ts)}</span>` : ""}
           </div>
         </div>
-      `)
+      `;
+      })
       .join("");
   }
 
@@ -405,11 +511,13 @@
       return;
     }
     box.innerHTML = rows
-      .map(([enabled, host, suffix, mac, note], idx) => {
+      .map(([enabled, host, suffix, mac, note, scope], idx) => {
         const isOn = enabled === "1";
         const tags = [];
         if (suffix) tags.push(`${escHtml(t("suffixLabel"))}: <b class="mono">${escHtml(suffix)}</b>`);
         if (mac) tags.push(`MAC: <b class="mono">${escHtml(mac)}</b>`);
+        tags.push(`${escHtml(t("scopeLabel"))}: <b class="mono">${escHtml(scopeText(scope))}</b>`);
+        const sb = statusBadge(ruleStatus[host] || (isOn ? null : [host, "disabled"]));
         return `
           <div class="item-card">
             <div class="item-top">
@@ -422,6 +530,7 @@
             <div class="item-sub">
               ${tags.map((item) => `<span>${item}</span>`).join("")}
             </div>
+            <div class="rule-status"><span class="badge ${sb.cls}">${escHtml(sb.text)}</span></div>
             <div class="item-actions">
               <button class="btn btn-sm btn-secondary rule-edit" data-idx="${idx}">${escHtml(t("edit"))}</button>
               <button class="btn btn-sm btn-danger-outline rule-del" data-host="${escHtml(host)}">${escHtml(t("del"))}</button>
@@ -436,11 +545,12 @@
         const host = el.dataset.host;
         const val = el.checked ? "1" : "0";
         const res = await runCtl("toggle-rule", [host, val]);
-        if (res.errno === 0 && res.stdout.includes("OK")) {
-          showToast(val === "1" ? t("toastEnabledRule", host) : t("toastDisabledRule", host));
+        const parsed = parseCtlResult(res);
+        if (parsed.ok) {
+          showToast(parsed.warn ? t("toastWriteFailed") : val === "1" ? t("toastEnabledRule", host) : t("toastDisabledRule", host));
           await refreshOverview();
         } else {
-          showToast(res.stdout || res.stderr || "Error");
+          showToast(parsed.err);
           el.checked = !el.checked;
         }
       });
@@ -456,7 +566,8 @@
             host: row[1],
             suffix: row[2] || "",
             mac: row[3] || "",
-            note: row[4] || ""
+            note: row[4] || "",
+            scope: row[5] || "inherit"
           });
         }
       });
@@ -467,11 +578,12 @@
         const host = el.dataset.host;
         if (!(await showConfirm(t("delConfirmMsg", host), t("delConfirmTitle")))) return;
         const res = await runCtl("delete-rule", [host]);
-        if (res.errno === 0 && res.stdout.includes("OK")) {
-          showToast(t("toastDeletedRule", host));
+        const parsed = parseCtlResult(res);
+        if (parsed.ok) {
+          showToast(parsed.warn ? t("toastWriteFailed") : t("toastDeletedRule", host));
           await refreshOverview();
         } else {
-          showToast(res.stdout || res.stderr || "Error");
+          showToast(parsed.err);
         }
       });
     });
@@ -517,16 +629,16 @@
 
     box.querySelectorAll(".btn-import-dev").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const [ip, iface, mac] = rows[Number(btn.dataset.idx)];
+        const [ip, iface, mac, , isHot] = rows[Number(btn.dataset.idx)];
         const suffix = "." + ip.split(".").pop();
-        const sampleDisabled = currentRules.find((r) => r[0] === "0" && r[1] === "mypc");
         openRuleModal({
-          oldHost: sampleDisabled ? "mypc" : "",
+          oldHost: "",
           enabled: true,
-          host: sampleDisabled ? "mypc" : "",
+          host: "",
           suffix: mac ? "" : suffix,
           mac: mac || "",
-          note: t("importedNote", iface)
+          note: t("importedNote", iface),
+          scope: isHot === "1" ? "inherit" : `iface:${iface}`
         });
       });
     });
@@ -541,8 +653,29 @@
     document.getElementById("ruleMac").value = data.mac || "";
     document.getElementById("ruleNote").value = data.note || "";
     document.getElementById("ruleEnabled").checked = data.enabled !== false;
+    const scope = data.scope || "inherit";
+    const sel = document.getElementById("ruleScope");
+    const ifaceInput = document.getElementById("ruleScopeIface");
+    if (scope.startsWith("iface:")) {
+      sel.value = "iface";
+      ifaceInput.value = scope.slice(6);
+    } else {
+      sel.value = ["inherit", "hotspot", "all"].includes(scope) ? scope : "inherit";
+      ifaceInput.value = "";
+    }
+    updateScopeUi();
     document.getElementById("modalError").classList.add("hidden");
     modal.classList.remove("hidden");
+  }
+
+  function updateScopeUi() {
+    const sel = document.getElementById("ruleScope").value;
+    document.getElementById("ruleScopeIface").classList.toggle("hidden", sel !== "iface");
+    const tip = document.getElementById("ruleScopeTip");
+    const suffix = document.getElementById("ruleSuffix").value.trim();
+    const mac = document.getElementById("ruleMac").value.trim();
+    const wide = sel === "all" || (sel === "inherit" && lastStatus && lastStatus.HOTSPOT_ONLY === "0");
+    tip.textContent = wide && suffix && !mac ? t("scopeWideWarn") : t("formScopeTip");
   }
 
   function closeRuleModal() {
@@ -551,13 +684,18 @@
 
   async function refreshOverview() {
     try {
-      const [stRes, mgRes, rlRes] = await Promise.all([
+      const [stRes, mgRes, rlRes, rsRes] = await Promise.all([
         runCtl("status"),
         runCtl("list-managed"),
-        runCtl("list-rules")
+        runCtl("list-rules"),
+        runCtl("rule-status")
       ]);
       if (stRes.errno === 0) renderStatus(parseKv(stRes.stdout));
       if (mgRes.errno === 0) renderManaged(parsePipeRows(mgRes.stdout));
+      if (rsRes.errno === 0) {
+        ruleStatus = {};
+        for (const row of parsePipeRows(rsRes.stdout)) ruleStatus[row[0]] = row;
+      }
       if (rlRes.errno === 0) renderRules(parsePipeRows(rlRes.stdout));
     } catch (err) {
       showToast(err.message || "Error");
@@ -618,34 +756,48 @@
       showToast(t("toastRefreshed"));
     });
 
-    document.getElementById("btnSyncNow").addEventListener("click", async () => {
-      const res = await runCtl("sync");
-      if (res.errno === 0) {
-        showToast(t("toastSynced"));
-        await refreshOverview();
-      } else {
-        showToast(res.stderr || "Error");
+    document.getElementById("btnSyncNow").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const res = await runCtl("sync");
+        const parsed = parseCtlResult(res);
+        if (parsed.ok) {
+          showToast(t("toastSynced"));
+          await refreshOverview();
+        } else {
+          showToast(parsed.err);
+        }
+      } finally {
+        btn.disabled = false;
       }
     });
 
-    document.getElementById("btnRestart").addEventListener("click", async () => {
-      const res = await runCtl("restart");
-      if (res.errno === 0) {
-        showToast(t("toastRestarted"));
-        await refreshOverview();
-      } else {
-        showToast(res.stderr || "Error");
+    document.getElementById("btnRestart").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const res = await runCtl("restart");
+        if (res.errno === 0) {
+          showToast(t("toastRestarted"));
+          await refreshOverview();
+        } else {
+          showToast(res.stderr || "Error");
+        }
+      } finally {
+        btn.disabled = false;
       }
     });
 
     document.getElementById("btnCleanHosts").addEventListener("click", async () => {
       if (!(await showConfirm(t("cleanConfirmMsg"), t("cleanConfirmTitle")))) return;
       const res = await runCtl("clean");
-      if (res.errno === 0) {
+      const parsed = parseCtlResult(res);
+      if (parsed.ok) {
         showToast(t("toastCleaned"));
         await refreshOverview();
       } else {
-        showToast(res.stderr || "Error");
+        showToast(parsed.err);
       }
     });
 
@@ -653,6 +805,9 @@
     document.getElementById("btnCloseModal").addEventListener("click", closeRuleModal);
     document.getElementById("btnCancelModal").addEventListener("click", closeRuleModal);
     document.getElementById("modalBackdrop").addEventListener("click", closeRuleModal);
+    document.getElementById("ruleScope").addEventListener("change", updateScopeUi);
+    document.getElementById("ruleSuffix").addEventListener("input", updateScopeUi);
+    document.getElementById("ruleMac").addEventListener("input", updateScopeUi);
 
     document.getElementById("ruleForm").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -676,35 +831,53 @@
         errBox.classList.remove("hidden");
         return;
       }
+      const scopeSel = document.getElementById("ruleScope").value;
+      let scope = scopeSel;
+      if (scopeSel === "iface") {
+        const ifaces = document.getElementById("ruleScopeIface").value.trim();
+        if (!ifaces) {
+          errBox.textContent = t("errNoScopeIface");
+          errBox.classList.remove("hidden");
+          return;
+        }
+        scope = `iface:${ifaces}`;
+      }
 
-      const res = await runCtl("save-rule", [oldHost, enabled, host, suffix, mac, note]);
-      const out = (res.stdout || "").trim();
-      if (res.errno === 0 && out === "OK") {
+      const res = await runCtl("save-rule", [oldHost, enabled, host, suffix, mac, note, scope]);
+      const parsed = parseCtlResult(res);
+      if (parsed.ok) {
         closeRuleModal();
-        showToast(t("toastSavedRule", host));
+        showToast(toastForSave(host, parsed));
         await refreshOverview();
       } else {
-        errBox.textContent = out.replace(/^ERR:/, "") || res.stderr || "Error";
+        errBox.textContent = parsed.err;
         errBox.classList.remove("hidden");
       }
     });
 
     document.getElementById("btnReloadDevices").addEventListener("click", refreshNeighbors);
 
-    document.getElementById("btnSaveSettings").addEventListener("click", async () => {
-      const enabled = document.getElementById("setEnabled").checked ? "1" : "0";
-      const hotOnly = document.getElementById("setHotspotOnly").checked ? "1" : "0";
-      const reachLive = document.getElementById("setReachableLive").checked ? "1" : "0";
-      const poll = document.getElementById("setPollInterval").value.trim() || "15";
-      const allow = document.getElementById("setIfaceAllow").value.trim();
+    document.getElementById("btnSaveSettings").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const enabled = document.getElementById("setEnabled").checked ? "1" : "0";
+        const hotOnly = document.getElementById("setHotspotOnly").checked ? "1" : "0";
+        const reachLive = document.getElementById("setReachableLive").checked ? "1" : "0";
+        const poll = document.getElementById("setPollInterval").value.trim() || "15";
+        const allow = document.getElementById("setIfaceAllow").value.trim();
 
-      const res = await runCtl("save-settings", [enabled, hotOnly, reachLive, poll, allow]);
-      if (res.errno === 0 && res.stdout.includes("OK")) {
-        showToast(t("toastSettingsSaved"));
-        await refreshOverview();
-        await refreshLogs();
-      } else {
-        showToast(res.stdout || res.stderr || "Error");
+        const res = await runCtl("save-settings", [enabled, hotOnly, reachLive, poll, allow]);
+        const parsed = parseCtlResult(res);
+        if (parsed.ok) {
+          showToast(parsed.warn ? t("toastWriteFailed") : t("toastSettingsSaved"));
+          await refreshOverview();
+          await refreshLogs();
+        } else {
+          showToast(parsed.err);
+        }
+      } finally {
+        btn.disabled = false;
       }
     });
 

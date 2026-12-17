@@ -290,6 +290,11 @@ body {
   transform: scale(0.98);
 }
 
+.btn:disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
 .btn-sm {
   flex: 0 0 auto;
   padding: 5px 10px;
@@ -443,7 +448,8 @@ body {
 }
 
 .field-group input[type="text"],
-.field-group input[type="number"] {
+.field-group input[type="number"],
+.field-group select {
   width: 100%;
   padding: 9px 11px;
   border-radius: 9px;
@@ -454,8 +460,32 @@ body {
   outline: none;
 }
 
-.field-group input:focus {
+.field-group input:focus,
+.field-group select:focus {
   border-color: var(--primary);
+}
+
+.field-group select {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.field-group select + input[type="text"] {
+  margin-top: 8px;
+}
+
+.rule-status {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.item-card.is-stale {
+  opacity: 0.72;
 }
 
 .field-tip {

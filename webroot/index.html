@@ -11,7 +11,7 @@
     <header class="topbar">
       <div class="topbar-title">
         <h1>Hotspot Auto Hosts</h1>
-        <span class="version-pill">v2.0.0</span>
+        <span class="version-pill">v2.1.0</span>
       </div>
       <div class="inline-actions">
         <button id="btnLang" class="icon-btn lang-btn" title="Switch Language">EN</button>
@@ -161,7 +161,7 @@
         <ul class="info-list">
           <li data-i18n="safety1">所有配置、日志与私有 hosts 副本均保存在模块自身目录内，不改动系统分区与系统设置。</li>
           <li data-i18n="safety2">复用 Magisk Systemless Hosts / bindhosts 时，每条记录带专属标记，卸载模块时由 uninstall.sh 自动精准清除，不破坏 AdAway 等原有 hosts。</li>
-          <li data-i18n="safety3">卸载模块并重启手机后即可完全还原，无任何残留。</li>
+          <li data-i18n="safety3">卸载时清除本模块写入的所有 hosts 记录，重启后模块目录与挂载一并移除。</li>
         </ul>
       </section>
     </main>
@@ -193,6 +193,18 @@
           <label for="ruleMac" data-i18n="formMacLabel">设备 MAC 地址（选填，强烈推荐）</label>
           <input type="text" id="ruleMac" placeholder="aa:bb:cc:dd:ee:ff" />
           <span class="field-tip" data-i18n="formMacTip">IP 尾号与 MAC 至少填一项；绑定 MAC 后不怕 IP 变动或局域网冲突</span>
+        </div>
+
+        <div class="field-group">
+          <label for="ruleScope" data-i18n="formScopeLabel">生效网络范围</label>
+          <select id="ruleScope" class="select-input">
+            <option value="inherit" data-i18n="scopeInherit">跟随全局设置</option>
+            <option value="hotspot" data-i18n="scopeHotspot">仅热点 / 共享接口</option>
+            <option value="iface" data-i18n="scopeIface">指定接口</option>
+            <option value="all" data-i18n="scopeAll">全部接口</option>
+          </select>
+          <input type="text" id="ruleScopeIface" class="hidden" data-i18n-placeholder="formScopeIfacePh" placeholder="例如：wlan0" />
+          <span id="ruleScopeTip" class="field-tip" data-i18n="formScopeTip">家里 Wi-Fi 下的 NAS 建议选「指定接口」并填 wlan0，同时绑定 MAC</span>
         </div>
 
         <div class="field-group">

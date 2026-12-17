@@ -1,7 +1,7 @@
 id=hotspot_auto_hosts
 name=Hotspot Auto Hosts
-version=v2.0.0
-versionCode=200
+version=v2.1.0
+versionCode=210
 author=wuhua0871
-description=Automatically monitors hotspot/LAN IPv4 neighbors and updates /etc/hosts in real time, with offline KsuWebUI management, MAC/IP-suffix binding, and zero-residue uninstall.
+description=Automatically monitors hotspot/LAN IPv4 neighbors and updates /etc/hosts in real time, with offline KsuWebUI management, per-rule network scope, MAC/IP-suffix binding, and clean uninstall.
 updateJson=https://raw.githubusercontent.com/wuhua0871/hotspot_auto_hosts/main/update.json

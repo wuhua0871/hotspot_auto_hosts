@@ -11,6 +11,7 @@ case "$MODDIR" in
 esac
 [ -d "$MODDIR" ] || MODDIR="/data/adb/modules/hotspot_auto_hosts"
 
+HAH_DAEMON=1
 . "$MODDIR/bin/ctl.sh" __source_only__
 
 if old_pid="$(is_daemon_running 2>/dev/null)"; then
@@ -18,11 +19,10 @@ if old_pid="$(is_daemon_running 2>/dev/null)"; then
         exit 0
     fi
 fi
-printf '%s\n' "$$" > "$PID_FILE"
+write_pid_file "$$"
+MAIN_PID=$$
 
 trap 'rm -f "$PID_FILE"; exit 0' INT TERM
-
-init_hosts_target
 
 if [ "$1" != "--reload" ]; then
     while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ]; do
@@ -30,29 +30,48 @@ if [ "$1" != "--reload" ]; then
     done
 fi
 
+init_hosts_target
+ensure_defaults
+migrate_rules >/dev/null 2>&1
 load_settings
 log_msg "Daemon started (PID=$$, MODE=$HOSTS_MODE, ENABLED=$ENABLED)"
+
+# Low-frequency safety net: re-probe remembered devices whose network is back (one wake-up / 5 min).
+(
+    while sleep 300; do
+        kill -0 "$MAIN_PID" 2>/dev/null || exit 0
+        periodic_tick
+    done
+) </dev/null >/dev/null 2>&1 &
+
+paused_flushed=0
 
 while true; do
     load_settings
 
     if [ "$ENABLED" != "1" ]; then
+        if [ "$paused_flushed" = "0" ]; then
+            flush_state_to_hosts
+            paused_flushed=1
+        fi
         sleep 10
         continue
     fi
+    paused_flushed=0
 
     scan_neighbors
 
-    start_ts="$(date '+%s' 2>/dev/null || echo 0)"
+    start_ts="$(now_epoch)"
 
-    ip -4 monitor neigh 2>/dev/null | while read -r ip dev iface rest; do
-        [ "$dev" = "dev" ] || continue
-        mac="$(extract_mac_from_rest "$rest")"
-        state="$(extract_state_from_rest "$rest")"
-        process_neighbor_event "$ip" "$iface" "$mac" "$state" "live"
+    # Neighbor events feed the matcher and also trigger lightweight network-change checks
+    # (connecting to any Wi-Fi triggers a gateway ARP event within ~1s, with zero extra wakeups).
+    ip -4 monitor neigh 2>/dev/null | while read -r a b c rest; do
+        if [ "$b" = "dev" ] && is_ipv4 "$a"; then
+            on_live_neighbor "$a" "$c" "$(extract_mac_from_rest "$rest")" "$(extract_state_from_rest "$rest")"
+        fi
     done
 
-    end_ts="$(date '+%s' 2>/dev/null || echo 0)"
+    end_ts="$(now_epoch)"
     elapsed=$((end_ts - start_ts))
 
     if [ "$elapsed" -lt 5 ]; then

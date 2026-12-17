@@ -2,31 +2,38 @@
 # Hotspot Auto Hosts installer (Magisk / KernelSU / APatch)
 
 ui_print "***************************************"
-ui_print "  Hotspot Auto Hosts v2.0.0"
+ui_print "  Hotspot Auto Hosts v2.1.0"
 ui_print "***************************************"
 
 OLD_MODDIR="/data/adb/modules/hotspot_auto_hosts"
 
 mkdir -p "$MODPATH/config" "$MODPATH/runtime"
 
-# Preserve existing user configuration and rules on upgrade
-if [ -f "$OLD_MODDIR/config/settings.conf" ]; then
-    ui_print "- Preserving existing settings.conf"
-    cp -f "$OLD_MODDIR/config/settings.conf" "$MODPATH/config/settings.conf"
-fi
+# Preserve existing user configuration, rules and previous backups on upgrade
+for f in settings.conf rules.tsv rules.tsv.v200.bak; do
+    if [ -f "$OLD_MODDIR/config/$f" ]; then
+        ui_print "- Preserving existing $f"
+        cp -f "$OLD_MODDIR/config/$f" "$MODPATH/config/$f"
+    fi
+done
 
-if [ -f "$OLD_MODDIR/config/rules.tsv" ]; then
-    ui_print "- Preserving existing rules.tsv"
-    cp -f "$OLD_MODDIR/config/rules.tsv" "$MODPATH/config/rules.tsv"
+# Upgrade v2.0.0 rules to the v2.1 format (adds a per-rule network scope, keeps every rule)
+if [ -f "$MODPATH/config/rules.tsv" ]; then
+    MODDIR="$MODPATH" /system/bin/sh "$MODPATH/bin/ctl.sh" migrate 2>/dev/null | while IFS=':' read -r tag host scope; do
+        [ "$tag" = "MIGRATED" ] || continue
+        ui_print "- Migrated rule '$host' -> scope: $scope"
+    done
+    rm -rf "$MODPATH/runtime" 2>/dev/null
+    mkdir -p "$MODPATH/runtime"
 fi
 
 # Inform user about detected hosts environment (dynamically handled on boot)
 if [ -d "/data/adb/modules/hosts" ] && [ ! -f "/data/adb/modules/hosts/disable" ] && [ ! -f "/data/adb/modules/hosts/remove" ]; then
     ui_print "- Detected Magisk Systemless Hosts"
-    ui_print "  Entries will be tagged and cleanly removed on uninstall"
+    ui_print "  Entries will be tagged and removed on uninstall"
 elif [ -d "/data/adb/modules/bindhosts" ] && [ ! -f "/data/adb/modules/bindhosts/disable" ] && [ ! -f "/data/adb/modules/bindhosts/remove" ]; then
     ui_print "- Detected bindhosts module"
-    ui_print "  Entries will be tagged and cleanly removed on uninstall"
+    ui_print "  Entries will be tagged and removed on uninstall"
 else
     ui_print "- No external hosts module detected"
     ui_print "  Module will bind-mount its own isolated hosts copy at boot"
